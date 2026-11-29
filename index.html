@@ -257,7 +257,7 @@ tr:hover td{background:#fafbff;cursor:pointer}
     <div class="f"><label>เลขที่ <i>(เว้นว่าง = เลขถัดไป)</i></label><input id="f_no" placeholder=""><div class="hint" id="h_no"></div></div>
     <div class="f"><label>อยู่ในชุดเดียวกับ <i>(ไฟล์ย่อย/เวอร์ชันใหม่)</i></label><select id="f_parent"></select><div class="hint"></div></div>
     <div class="f"><label>ประเภท</label><select id="f_type"></select><div class="hint" id="h_type"></div></div>
-    <div class="f"><label>หมวดหมู่</label><select id="f_cat"></select><div class="hint" id="h_cat"></div></div>
+    <div class="f"><label>หมวดหมู่</label><input id="f_cat" list="catList" autocomplete="off" placeholder="อัตโนมัติ หรือพิมพ์ชื่อหมวดใหม่"><datalist id="catList"></datalist><div class="hint" id="h_cat"></div></div>
     <div class="f full"><label>ลิงก์ Google Sheet / โฟลเดอร์</label><input id="f_sheet" placeholder="https://docs.google.com/spreadsheets/d/…"><div class="hint" id="h_sheet"></div></div>
     <div class="f full"><label>ลิงก์ Web App / Google Sites / AppSheet</label><input id="f_wa" placeholder="https://script.google.com/macros/s/…/exec"><div class="hint" id="h_wa"></div></div>
     <div class="f"><label>รหัส 1 <i>(คอลัมน์ Password)</i></label><input id="f_pw" autocomplete="off"><div class="hint"></div></div>
@@ -278,7 +278,7 @@ tr:hover td{background:#fafbff;cursor:pointer}
 /* ===== PunProject ===== */
 const GOAL = 1000; // เป้าหมายจำนวนโปรเจกต์
 const PAGE = 60;   // จำนวนการ์ดที่แสดงต่อครั้ง
-const VERSION = 'v1.7.1';
+const VERSION = 'v1.7.2';
 // วาง URL ของ Apps Script Web App (ลงท้าย /exec) — ว่าง = โหมด Preview ใช้ข้อมูลตัวอย่าง
 const API_URL = 'https://script.google.com/macros/s/AKfycbzDacesdn6YlMxtci7fYD4w_XVgkcWfbAYwm_MTViUxbH75LS13RH1c6jeuOvfR8QgDng/exec';
 window.__ROWS__ = null;
@@ -290,7 +290,7 @@ const TYPES = {
   Folder:  {icon:'📁', c:'#d97706', bg:'#fffbeb', th:'โฟลเดอร์'},
 };
 // ลำดับมีผล: เช็คจากบนลงล่าง ตรงกฎแรกได้หมวดนั้น (ถ้า Sheet มีคอลัมน์ Category จะใช้ค่านั้นแทน)
-const CATS = [
+const BASE_CATS = [
   {id:'personal',name:'ส่วนตัว',                 icon:'🌸', c:'#f43f5e', re:/ส่วนตัว|personal|wealth|lolo|เลขา|ญี่ปุ่น|เที่ยว|trip/i},
   {id:'mental',  name:'สุขภาพจิต / จิตเวช',      icon:'🧠', c:'#8b5cf6', re:/psychi|จิตเวช|suicide|lifewatch|mindlink|ฆ่าตัวตาย/i},
   {id:'facility',name:'อาคาร ทรัพย์สิน สิ่งแวดล้อม', icon:'🏗️', c:'#f59e0b', re:/water|มิเตอร์|น้ำ|ambulance|ยืม|carelend|ดับเพลิง|firecheck|ทำแผล|ขยะ|รปภ|asset|medequip|repair|ครุภัณฑ์|ซ่อม/i},
@@ -301,7 +301,17 @@ const CATS = [
   {id:'clinic',  name:'บริการผู้ป่วย / คลินิก',     icon:'🩺', c:'#6366f1', re:/nutrition|stroke|hemo|cmi|observe|นิ่ว|anc|blood|referback|opd|admit|drugrefill|\ber\b|\blr\b/i},
   {id:'other',   name:'อื่น ๆ',                   icon:'🗂️', c:'#64748b', re:/$^/},
 ];
-const CATMAP = Object.fromEntries(CATS.map(c=>[c.id,c]));
+let CATS = [...BASE_CATS], CATMAP = Object.fromEntries(CATS.map(c=>[c.id,c]));
+/* หมวดที่ตั้งชื่อเอง: พิมพ์ชื่อใหม่ในฟอร์ม → เก็บในคอลัมน์ Category → ระบบสร้างหมวดให้อัตโนมัติ */
+const UCOL=['#0d9488','#7c3aed','#db2777','#ea580c','#2563eb','#65a30d','#9333ea','#0891b2','#b45309','#4f46e5'];
+function catOf(txt){
+  txt=String(txt||'').trim(); if(!txt) return null;
+  const t=txt.toLowerCase();
+  let c=CATS.find(c=>c.id===txt||c.name.toLowerCase()===t); if(c) return c;
+  let h=0; for(const ch of txt) h=(h*31+ch.charCodeAt(0))>>>0;
+  c={id:'u_'+h.toString(36), name:txt, icon:'🏷️', c:UCOL[h%UCOL.length], re:/$^/, custom:true};
+  CATS.splice(CATS.length-1,0,c); CATMAP[c.id]=c; return c;
+}
 const LINKS = {
   webapp:{icon:'⚡',th:'เปิด Web App',ord:1}, site:{icon:'🌐',th:'Google Sites',ord:2},
   appsheet:{icon:'📱',th:'AppSheet',ord:3}, sheet:{icon:'📊',th:'Google Sheet',ord:4},
@@ -333,6 +343,7 @@ const normType = t=>{t=String(t||'').trim().toLowerCase();
 
 /* ---------- parse rows from sheet ---------- */
 function parse(rows){
+  CATS=[...BASE_CATS]; CATMAP=Object.fromEntries(CATS.map(c=>[c.id,c]));
   const h = rows[0].map(x=>String(x).trim().toLowerCase());
   const ix = (...k)=>h.findIndex(c=>k.some(x=>c.startsWith(x)));
   const I = {no:ix('no','ลำดับ'), name:ix('project','ชื่อ'), sheet:ix('sheet'), pw:ix('password','รหัส'),
@@ -351,7 +362,7 @@ function parse(rows){
     const inferred = k.includes('appsheet')?'AppSheet':(k.includes('webapp')||k.includes('site'))?'WebApp':
                      (k.includes('folder')&&!k.includes('sheet'))?'Folder':'Sheet';
     const catTxt = g(r,I.cat);
-    const cat = (catTxt && CATS.find(c=>c.id===catTxt||c.name===catTxt)) || CATS.find(c=>c.re.test(name)) || CATMAP.other;
+    const cat = catOf(catTxt) || CATS.find(c=>c.re.test(name)) || CATMAP.other;
     const no = g(r,I.no) || String(ri+1);
     const raw={no:g(r,I.no),name,sheet:g(r,I.sheet),pw:g(r,I.pw),rm:g(r,I.rm),wa:g(r,I.wa),type:g(r,I.type),cat:catTxt};
     const arch=/^(y|yes|true|1|✓|x|archived?|คลัง|เก็บ)/i.test(g(r,I.arch));
@@ -417,7 +428,7 @@ function listBlock(a,paged){
 
 /* ---------- pages ---------- */
 const PAGES = {
-  dash:{t:'แดชบอร์ด',s:()=>`ภาพรวมโปรเจกต์ทั้งหมด ${P.length.toLocaleString()} รายการ`},
+  dash:{t:'แดชบอร์ด',s:()=>`ภาพรวมโปรเจกต์ทั้งหมด ${ALL.length.toLocaleString()} รายการ (ใช้งาน ${P.length.toLocaleString()} · คลัง ${ARC.length.toLocaleString()})`},
   all:{t:'โปรเจกต์ทั้งหมด',s:()=>'ค้นหา กรอง และเปิดใช้งานได้ทันที'},
   cats:{t:'ตามหมวดหมู่',s:()=>`${CATS.filter(c=>P.some(p=>p.cat===c.id)).length} หมวด`},
   fav:{t:'รายการโปรด',s:()=>'กด ★ ที่การ์ดเพื่อปักหมุดระบบที่ใช้บ่อย'},
@@ -449,9 +460,10 @@ function dash(){
   const quick=(favs.length?favs:P.filter(p=>p.type==='WebApp').slice(-6).reverse()).slice(0,6);
   const fams=Object.values(P.reduce((m,p)=>((m[p.parent]=m[p.parent]||[]).push(p),m),{})).filter(a=>a.length>1).sort((a,b)=>b.length-a.length).slice(0,5);
   return `<div class="kpis">
-    <div class="kpi hero" onclick="go('all')"><span class="ei">🎯</span><div class="lb">โปรเจกต์ทั้งหมด</div><div class="v">${P.length.toLocaleString()}<small style="font-size:14px;font-weight:500;opacity:.75"> / ${GOAL.toLocaleString()}</small></div>
-      <div style="height:6px;background:rgba(255,255,255,.25);border-radius:4px;margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100,P.length/GOAL*100)}%;background:#fff;border-radius:4px"></i></div>
-      <div style="font-size:11.5px;color:#c7d2fe;margin-top:5px">${(P.length/GOAL*100).toFixed(1)}% ของเป้า · ${P.length>=GOAL?'🎉 ถึงเป้าแล้ว!':'อีก '+(GOAL-P.length).toLocaleString()+' โปรเจกต์'}</div></div>
+    <div class="kpi hero" onclick="go('all')"><span class="ei">🎯</span><div class="lb">โปรเจกต์ทั้งหมด</div><div class="v">${ALL.length.toLocaleString()}<small style="font-size:14px;font-weight:500;opacity:.75"> / ${GOAL.toLocaleString()}</small></div>
+      <div style="height:6px;background:rgba(255,255,255,.25);border-radius:4px;margin-top:8px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100,ALL.length/GOAL*100)}%;background:#fff;border-radius:4px"></i></div>
+      <div style="font-size:11.5px;color:#c7d2fe;margin-top:5px">${(ALL.length/GOAL*100).toFixed(1)}% ของเป้า · ${ALL.length>=GOAL?'🎉 ถึงเป้าแล้ว!':'อีก '+(GOAL-ALL.length).toLocaleString()+' โปรเจกต์'}</div>
+      <div style="font-size:11.5px;color:#c7d2fe;margin-top:2px">ใช้งาน ${P.length.toLocaleString()} · 🗄 คลัง ${ARC.length.toLocaleString()}</div></div>
     ${k('Web App',cnt('WebApp'),'⚡','#6366f1',"goType('WebApp')")}
     ${k('Google Sheet',cnt('Sheet'),'📊','#16a34a',"goType('Sheet')")}
     ${k('AppSheet',cnt('AppSheet'),'📱','#0891b2',"goType('AppSheet')")}
@@ -547,11 +559,11 @@ function openForm(id,parent){
   const fams=[...new Set(ALL.map(p=>p.parent))].sort((a,b)=>parseFloat(a)-parseFloat(b));
   F('parent').innerHTML='<option value="">— โปรเจกต์ใหม่ (ไม่อยู่ในชุดไหน) —</option>'+fams.map(n=>{const h=ALL.find(p=>p.no===n)||ALL.find(p=>p.parent===n);return `<option value="${esc(n)}">#${esc(n)} ${esc(h?h.name:'')}</option>`}).join('');
   F('type').innerHTML='<option value="">อัตโนมัติ (ดูจากลิงก์)</option>'+Object.entries(TYPES).map(([k,t])=>`<option value="${k}">${t.icon} ${t.th}</option>`).join('');
-  F('cat').innerHTML='<option value="">อัตโนมัติ (ดูจากชื่อ)</option>'+CATS.map(c=>`<option value="${esc(c.name)}">${c.icon} ${esc(c.name)}</option>`).join('');
+  $('#catList').innerHTML=CATS.map(c=>`<option value="${esc(c.name)}">${c.icon} ${c.custom?'หมวดที่ตั้งเอง':''}</option>`).join('');
   F('name').value=r.name||''; F('no').value=r.no||''; F('sheet').value=r.sheet||''; F('wa').value=r.wa||'';
   F('pw').value=r.pw||''; F('rm').value=r.rm||'';
   F('type').value=normType(r.type)||'';
-  const cg=r.cat?CATS.find(c=>c.id===r.cat||c.name===r.cat):null; F('cat').value=cg?cg.name:'';
+  F('cat').value=r.cat?((CATS.find(c=>c.id===r.cat)||{}).name||r.cat):'';
   F('parent').value = EDIT ? (EDIT.sub?EDIT.parent:'') : (parent||'');
   F('parent').disabled=!!EDIT; F('no').placeholder=nextNo(F('parent').value);
   $('#fTitle').textContent=EDIT?'แก้ไขโปรเจกต์ #'+EDIT.no:(parent?'เพิ่มไฟล์ในชุด #'+parent:'เพิ่มโปรเจกต์');
@@ -574,7 +586,8 @@ function formHints(){
   const dupNo=no&&others.find(p=>p.no===no);
   hint('no', dupNo?`เลขนี้ใช้แล้ว (#${dupNo.no} ${dupNo.name})`:no?'':'จะใช้ #'+F('no').placeholder, !!dupNo);
   const c=CATS.find(c=>c.re.test(name))||CATMAP.other;
-  hint('cat', F('cat').value?'':'ระบบจะจัดเป็น '+c.icon+' '+c.name);
+  const ct=F('cat').value.trim(), known=ct&&CATS.find(x=>x.name.toLowerCase()===ct.toLowerCase());
+  hint('cat', !ct?'ว่าง = ระบบจัดเป็น '+c.icon+' '+c.name : known?'':'✨ จะสร้างหมวดใหม่ "'+ct+'"');
   const k=[sheet,wa].filter(isUrl).map(kindOf);
   const t=k.includes('appsheet')?'AppSheet':(k.includes('webapp')||k.includes('site'))?'WebApp':(k.includes('folder')&&!k.includes('sheet'))?'Folder':'Sheet';
   hint('type', F('type').value?'':'ระบบจะจัดเป็น '+TYPES[t].icon+' '+TYPES[t].th);
@@ -587,7 +600,7 @@ function saveForm(){
   const name=F('name').value.trim();
   if(!name){hint('name','กรุณาใส่ชื่อโปรเจกต์',true);F('name').focus();return}
   const p={name, no:F('no').value.trim()||F('no').placeholder, sheet:F('sheet').value.trim(), wa:F('wa').value.trim(),
-    pw:F('pw').value.trim(), rm:F('rm').value.trim(), type:F('type').value, cat:F('cat').value,
+    pw:F('pw').value.trim(), rm:F('rm').value.trim(), type:F('type').value, cat:F('cat').value.trim(),
     row:EDIT?EDIT.row:0, origName:EDIT?EDIT.raw.name:''};
   const btn=$('#fSave'); btn.disabled=true; btn.textContent='กำลังบันทึก…';
   const done=rows=>{ boot(rows,SRC); closeForm(); toast(EDIT?'แก้ไขแล้ว ✓':'เพิ่มโปรเจกต์แล้ว ✓'+(LIVE?'':' (Preview)'));
