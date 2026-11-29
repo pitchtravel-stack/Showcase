@@ -1,6 +1,7 @@
 /**
  * PunProject · ทะเบียนโปรเจกต์ รพ.ร้องกวาง
- * v1.6.0 — หน้าเว็บย้ายไป GitHub Pages · ไฟล์นี้เป็น API · เข้าสู่ระบบด้วย Gmail + OTP (อยู่ในระบบได้ 4 ชั่วโมง)
+ * v1.7.0 — จำเครื่องที่ยืนยัน OTP แล้ว 30 วัน · ปลดล็อกด้วย PIN ได้ครั้งละ 4 ชั่วโมง · เพิ่ม "เก็บเข้าคลัง"
+ * v1.6.0 — หน้าเว็บย้ายไป GitHub Pages · ไฟล์นี้เป็น API · เข้าสู่ระบบด้วย Gmail + OTP
  * วิธีใช้: เปิด Google Sheet PunProject > Extensions > Apps Script
  *          วางไฟล์นี้แทน Code.gs เดิม (ไฟล์ Index.html ใน Apps Script ไม่ใช้แล้ว ลบได้)
  *          Deploy > New deployment > Web app
@@ -9,16 +10,18 @@
  */
 const SHEET_ID   = '';        // ว่าง = ใช้ Spreadsheet ที่ผูกกับ script นี้
 const SHEET_NAME = 'Sheet1';  // ชื่อแท็บที่เก็บรายการ (ถ้าไม่พบจะใช้แท็บแรก)
-const VERSION    = 'v1.6.0';
+const VERSION    = 'v1.7.0';
 const APP_NAME   = 'PunProject';
 
 // อีเมลที่เข้าระบบได้ (ข้อมูลมีรหัสผ่าน จึงให้เฉพาะอีเมลในรายการนี้)
 const ALLOWED_EMAILS = ['admin@example.com'];
 const OTP_TTL_MIN   = 10;        // รหัส OTP ใช้ได้กี่นาที
-const SESSION_HOURS = 4;         // อยู่ในระบบได้กี่ชั่วโมง (สูงสุด 6 ตามข้อจำกัดของ CacheService)
+const SESSION_HOURS = 4;         // ใส่ PIN แล้วใช้งานได้กี่ชั่วโมง (สูงสุด 6 ตามข้อจำกัดของ CacheService)
+const DEVICE_DAYS   = 30;        // จำเครื่องที่ยืนยัน OTP แล้วกี่วัน (ครบแล้วต้องขอ OTP ใหม่)
+const PIN_MAX_FAIL  = 5;         // ใส่ PIN ผิดเกินนี้ = ลืมเครื่อง ต้องขอ OTP ใหม่
 
 /* ====================== API (เรียกจากหน้าเว็บบน GitHub Pages) ====================== */
-const API = { apiPing, apiRequestOtp, apiVerifyOtp, apiLogout, apiRows, apiSave };
+const API = { apiPing, apiRequestOtp, apiVerifyOtp, apiSetPin, apiUnlock, apiLogout, apiRows, apiSave, apiArchive };
 
 function doGet() {
   return json_({ ok: true, app: APP_NAME, version: VERSION });
@@ -72,15 +75,79 @@ function apiVerifyOtp(email, code) {
     throw new Error('รหัสไม่ถูกต้อง (เหลือ ' + (5 - o.n) + ' ครั้ง)');
   }
   cache.remove('otp_' + email);
-  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
-  const ttl = Math.min(SESSION_HOURS, 6) * 3600;
-  cache.put('s_' + hash_(token), email, ttl);
-  log_(email, 'login');
-  return { ok: true, token: token, email: email, exp: Date.now() + ttl * 1000 };
+  cleanDevices_();
+  const dev = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  const exp = Date.now() + DEVICE_DAYS * 86400000;
+  devPut_(dev, { e: email, x: exp, c: Date.now(), p: '', n: 0 });
+  log_(email, 'device_add');
+  return { ok: true, device: dev, email: email, devExp: exp, needPin: true };
 }
 
-function apiLogout(token) {
+/** ตั้ง PIN ให้เครื่องที่เพิ่งยืนยัน OTP (ทำได้ครั้งเดียว ภายใน 30 นาทีหลังยืนยัน) */
+function apiSetPin(dev, pin) {
+  const d = devGet_(dev);
+  if (!d) throw new Error('DEVICE');
+  if (d.p || Date.now() - d.c > 30 * 60000) throw new Error('DEVICE');
+  pin = String(pin || '').trim();
+  if (!/^\d{4,6}$/.test(pin)) throw new Error('PIN ต้องเป็นตัวเลข 4–6 หลัก');
+  d.p = hash_(pin + ':' + hash_(dev)); d.n = 0;
+  devPut_(dev, d);
+  log_(d.e, 'pin_set');
+  return session_(d.e, dev, d);
+}
+
+/** ปลดล็อกด้วย PIN บนเครื่องที่จำไว้ → ได้ session 4 ชั่วโมง */
+function apiUnlock(dev, pin) {
+  const d = devGet_(dev);
+  if (!d || !allowed_(d.e)) throw new Error('DEVICE');
+  if (!d.p) throw new Error('NOPIN');
+  if (hash_(String(pin || '').trim() + ':' + hash_(dev)) !== d.p) {
+    d.n = (d.n || 0) + 1;
+    log_(d.e, 'pin_fail');
+    if (d.n >= PIN_MAX_FAIL) { devDel_(dev); throw new Error('DEVICE'); }
+    devPut_(dev, d);
+    throw new Error('PIN ไม่ถูกต้อง (เหลือ ' + (PIN_MAX_FAIL - d.n) + ' ครั้ง)');
+  }
+  if (d.n) { d.n = 0; devPut_(dev, d); }
+  log_(d.e, 'unlock');
+  return session_(d.e, dev, d);
+}
+
+function session_(email, dev, d) {
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  const ttl = Math.min(SESSION_HOURS, 6) * 3600;
+  CacheService.getScriptCache().put('s_' + hash_(token), JSON.stringify({ e: email, d: hash_(dev) }), ttl);
+  return { ok: true, token: token, email: email, exp: Date.now() + ttl * 1000, devExp: d.x };
+}
+
+/* ---- เครื่องที่จำไว้ (เก็บใน ScriptProperties เพราะ Cache อยู่ได้ไม่เกิน 6 ชม.) ---- */
+function devKey_(dev) { return 'dev_' + hash_(dev); }
+function devGet_(dev) {
+  if (!dev) return null;
+  const raw = PropertiesService.getScriptProperties().getProperty(devKey_(dev));
+  if (!raw) return null;
+  const d = JSON.parse(raw);
+  if (d.x < Date.now()) { devDel_(dev); return null; }
+  return d;
+}
+function devPut_(dev, d) { PropertiesService.getScriptProperties().setProperty(devKey_(dev), JSON.stringify(d)); }
+function devDel_(dev) { PropertiesService.getScriptProperties().deleteProperty(devKey_(dev)); }
+function cleanDevices_() {
+  const pr = PropertiesService.getScriptProperties(), all = pr.getProperties(), now = Date.now();
+  Object.keys(all).forEach(k => {
+    if (k.indexOf('dev_') !== 0) return;
+    try { if (JSON.parse(all[k]).x < now) pr.deleteProperty(k); } catch (e) { pr.deleteProperty(k); }
+  });
+}
+/** Run เองได้ถ้าต้องการให้ทุกเครื่องต้องขอ OTP ใหม่ (เช่น ทำมือถือหาย) */
+function forgetAllDevices() {
+  const pr = PropertiesService.getScriptProperties();
+  Object.keys(pr.getProperties()).forEach(k => { if (k.indexOf('dev_') === 0) pr.deleteProperty(k); });
+}
+
+function apiLogout(token, dev, forget) {
   if (token) CacheService.getScriptCache().remove('s_' + hash_(token));
+  if (forget && dev) { const d = devGet_(dev); devDel_(dev); if (d) log_(d.e, 'device_forget'); }
   return { ok: true };
 }
 
@@ -93,10 +160,20 @@ function apiSave(token, p) {
   return { ok: true, rows: rows, version: VERSION };
 }
 
+/** เก็บเข้าคลัง / นำออกจากคลัง (on = true/false) */
+function apiArchive(token, row, origName, on) {
+  const email = auth_(token);
+  const rows = saveProject_({ row: row, origName: origName, name: origName, arch: on ? 'Y' : '' });
+  log_(email, on ? 'archive' : 'unarchive', origName);
+  return { ok: true, rows: rows, version: VERSION };
+}
+
 function auth_(token) {
-  const email = token && CacheService.getScriptCache().get('s_' + hash_(token));
-  if (!email || !allowed_(email)) throw new Error('AUTH');
-  return email;
+  const raw = token && CacheService.getScriptCache().get('s_' + hash_(token));
+  if (!raw) throw new Error('AUTH');
+  let s; try { s = JSON.parse(raw); } catch (e) { throw new Error('AUTH'); }
+  if (!allowed_(s.e) || !PropertiesService.getScriptProperties().getProperty('dev_' + s.d)) throw new Error('AUTH');
+  return s.e;
 }
 function allowed_(email) { return ALLOWED_EMAILS.map(norm_).indexOf(norm_(email)) >= 0; }
 function hash_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)); }
@@ -141,10 +218,16 @@ function saveProject_(p) {
       sh.getRange(1, iCat + 1, sh.getMaxRows(), 1).clearDataValidations();
       sh.getRange(1, iCat + 1).setValue('Category');
     }
+    let iArc = find('archive', 'คลัง');
+    if (iArc < 0 && p.arch) {               // สร้างคอลัมน์ Archive ครั้งแรกที่มีการเก็บเข้าคลัง
+      iArc = Math.max(sh.getLastColumn(), head.length, iCat + 1);
+      sh.getRange(1, iArc + 1, sh.getMaxRows(), 1).clearDataValidations();
+      sh.getRange(1, iArc + 1).setValue('Archive');
+    }
     const map = {
       no: find('no', 'ลำดับ'), name: find('project', 'ชื่อ'), sheet: find('sheet'),
       pw: find('password', 'รหัส'), rm: find('remark', 'หมายเหตุ'),
-      wa: find('webapp', 'web app'), type: find('type', 'ประเภท'), cat: iCat
+      wa: find('webapp', 'web app'), type: find('type', 'ประเภท'), cat: iCat, arch: iArc
     };
     if (map.name < 0) throw new Error('ไม่พบคอลัมน์ Project ในแถวหัวตาราง');
 
@@ -171,7 +254,7 @@ function saveProject_(p) {
       const cell = sh.getRange(row, col + 1);
       if (k === 'no') cell.setNumberFormat('@'); // กัน 13.10 กลายเป็น 13.1
       let v = fitList_(cell, String(p[k] || ''));
-      if (v === null && k === 'cat') {        // คอลัมน์ Category เป็นของระบบ: ล้าง dropdown ที่ติดมา
+      if (v === null && (k === 'cat' || k === 'arch')) {        // คอลัมน์ Category เป็นของระบบ: ล้าง dropdown ที่ติดมา
         sh.getRange(2, col + 1, sh.getMaxRows() - 1, 1).clearDataValidations();
         v = String(p[k] || '');
       }
@@ -195,3 +278,9 @@ function fitList_(cell, v) {
   const hit = list.find(x => x.trim().toLowerCase() === v.trim().toLowerCase());
   return hit === undefined ? null : hit;
 }
+
+/** Run ครั้งเดียวเพื่ออนุญาตสิทธิ์ส่งอีเมล (OTP) */
+function authorize() {
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'PunProject: ทดสอบสิทธิ์ส่งอีเมล', 'ส่งอีเมลได้แล้ว');
+}
+
