@@ -1,5 +1,6 @@
 /**
  * PunProject · ทะเบียนโปรเจกต์ รพ.ร้องกวาง
+ * v1.7.3 — เปลี่ยนชื่อหมวดทั้งหมวดในครั้งเดียว (apiRenameCat)
  * v1.7.1 — แก้ error ตอนเก็บเข้าคลังครั้งแรก (แท็บไม่มีคอลัมน์ว่างให้สร้าง Archive)
  * v1.7.0 — จำเครื่องที่ยืนยัน OTP แล้ว 30 วัน · ปลดล็อกด้วย PIN ได้ครั้งละ 4 ชั่วโมง · เพิ่ม "เก็บเข้าคลัง"
  * v1.6.0 — หน้าเว็บย้ายไป GitHub Pages · ไฟล์นี้เป็น API · เข้าสู่ระบบด้วย Gmail + OTP
@@ -11,7 +12,7 @@
  */
 const SHEET_ID   = '';        // ว่าง = ใช้ Spreadsheet ที่ผูกกับ script นี้
 const SHEET_NAME = 'Sheet1';  // ชื่อแท็บที่เก็บรายการ (ถ้าไม่พบจะใช้แท็บแรก)
-const VERSION    = 'v1.7.1';
+const VERSION    = 'v1.7.3';
 const APP_NAME   = 'PunProject';
 
 // อีเมลที่เข้าระบบได้ (ข้อมูลมีรหัสผ่าน จึงให้เฉพาะอีเมลในรายการนี้)
@@ -22,7 +23,7 @@ const DEVICE_DAYS   = 30;        // จำเครื่องที่ยื�
 const PIN_MAX_FAIL  = 5;         // ใส่ PIN ผิดเกินนี้ = ลืมเครื่อง ต้องขอ OTP ใหม่
 
 /* ====================== API (เรียกจากหน้าเว็บบน GitHub Pages) ====================== */
-const API = { apiPing, apiRequestOtp, apiVerifyOtp, apiSetPin, apiUnlock, apiLogout, apiRows, apiSave, apiArchive };
+const API = { apiPing, apiRequestOtp, apiVerifyOtp, apiSetPin, apiUnlock, apiLogout, apiRows, apiSave, apiArchive, apiRenameCat };
 
 function doGet() {
   return json_({ ok: true, app: APP_NAME, version: VERSION });
@@ -167,6 +168,64 @@ function apiArchive(token, row, origName, on) {
   const rows = saveProject_({ row: row, origName: origName, name: origName, arch: on ? 'Y' : '' });
   log_(email, on ? 'archive' : 'unarchive', origName);
   return { ok: true, rows: rows, version: VERSION };
+}
+
+/**
+ * เปลี่ยนชื่อหมวดทั้งหมวด: เขียนชื่อใหม่ลงคอลัมน์ Category ของทุกแถวที่ส่งมา
+ * items = [{row, name}] (หน้าเว็บส่งทุกโปรเจกต์ในหมวดนั้น รวมที่อยู่ในคลัง)
+ */
+function apiRenameCat(token, items, newName) {
+  const email = auth_(token);
+  newName = String(newName || '').replace(/\s+/g, ' ').trim();
+  if (!newName) throw new Error('กรุณาใส่ชื่อหมวด');
+  if (newName.length > 60) throw new Error('ชื่อหมวดยาวเกิน 60 ตัวอักษร');
+  if (!Array.isArray(items) || !items.length) throw new Error('หมวดนี้ไม่มีโปรเจกต์');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let missed = [];
+  try {
+    const sh = getSheet_();
+    const lastCol = Math.max(sh.getLastColumn(), 1);
+    const head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(x => String(x).trim().toLowerCase());
+    const find = (...k) => head.findIndex(c => k.some(x => c.startsWith(x)));
+    const iName = find('project', 'ชื่อ');
+    if (iName < 0) throw new Error('ไม่พบคอลัมน์ Project ในแถวหัวตาราง');
+    let iCat = find('category', 'หมวด');
+    if (iCat < 0) {
+      iCat = head.length;
+      ensureCols_(sh, iCat + 1);
+      sh.getRange(1, iCat + 1, sh.getMaxRows(), 1).clearDataValidations();
+      sh.getRange(1, iCat + 1).setValue('Category');
+    }
+    const last = sh.getLastRow();
+    if (last < 2) throw new Error('ไม่มีข้อมูลใน Sheet');
+    // ถ้าคอลัมน์มี dropdown และไม่มีชื่อใหม่ในรายการ → ล้าง dropdown (คอลัมน์ Category เป็นของระบบ)
+    const v = fitList_(sh.getRange(2, iCat + 1), newName);
+    if (v === null) sh.getRange(2, iCat + 1, sh.getMaxRows() - 1, 1).clearDataValidations();
+    const name = v || newName;
+
+    const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+    const names = sh.getRange(1, iName + 1, last, 1).getDisplayValues().map(r => norm(r[0]));
+    const catRng = sh.getRange(2, iCat + 1, last - 1, 1);
+    const cats = catRng.getValues();
+    let n = 0;
+    items.forEach(it => {
+      const want = norm(it && it.name);
+      let row = Number(it && it.row) || 0;
+      if (!(row >= 2 && row <= last && names[row - 1] === want)) {
+        const hits = names.map((x, i) => x === want ? i + 1 : 0).filter(r => r >= 2);
+        row = hits.length === 1 ? hits[0] : 0;
+      }
+      if (!row) { missed.push(want); return; }
+      cats[row - 2][0] = name; n++;
+    });
+    catRng.setValues(cats);
+    SpreadsheetApp.flush();
+    log_(email, 'rename_cat', name + ' (' + n + ' แถว)');
+    return { ok: true, rows: getRows_(), n: n, missed: missed, name: name, version: VERSION };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function auth_(token) {
