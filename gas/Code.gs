@@ -1,5 +1,6 @@
 /**
  * PunProject · ทะเบียนโปรเจกต์ รพ.ร้องกวาง
+ * v1.7.1 — แก้ error ตอนเก็บเข้าคลังครั้งแรก (แท็บไม่มีคอลัมน์ว่างให้สร้าง Archive)
  * v1.7.0 — จำเครื่องที่ยืนยัน OTP แล้ว 30 วัน · ปลดล็อกด้วย PIN ได้ครั้งละ 4 ชั่วโมง · เพิ่ม "เก็บเข้าคลัง"
  * v1.6.0 — หน้าเว็บย้ายไป GitHub Pages · ไฟล์นี้เป็น API · เข้าสู่ระบบด้วย Gmail + OTP
  * วิธีใช้: เปิด Google Sheet PunProject > Extensions > Apps Script
@@ -10,7 +11,7 @@
  */
 const SHEET_ID   = '';        // ว่าง = ใช้ Spreadsheet ที่ผูกกับ script นี้
 const SHEET_NAME = 'Sheet1';  // ชื่อแท็บที่เก็บรายการ (ถ้าไม่พบจะใช้แท็บแรก)
-const VERSION    = 'v1.7.0';
+const VERSION    = 'v1.7.1';
 const APP_NAME   = 'PunProject';
 
 // อีเมลที่เข้าระบบได้ (ข้อมูลมีรหัสผ่าน จึงให้เฉพาะอีเมลในรายการนี้)
@@ -215,12 +216,14 @@ function saveProject_(p) {
     let iCat = find('category', 'หมวด');
     if (iCat < 0 && p.cat) {               // สร้างคอลัมน์ Category ครั้งแรกที่มีการเลือกหมวด
       iCat = head.length;
+      ensureCols_(sh, iCat + 1);
       sh.getRange(1, iCat + 1, sh.getMaxRows(), 1).clearDataValidations();
       sh.getRange(1, iCat + 1).setValue('Category');
     }
     let iArc = find('archive', 'คลัง');
     if (iArc < 0 && p.arch) {               // สร้างคอลัมน์ Archive ครั้งแรกที่มีการเก็บเข้าคลัง
       iArc = Math.max(sh.getLastColumn(), head.length, iCat + 1);
+      ensureCols_(sh, iArc + 1);
       sh.getRange(1, iArc + 1, sh.getMaxRows(), 1).clearDataValidations();
       sh.getRange(1, iArc + 1).setValue('Archive');
     }
@@ -267,6 +270,12 @@ function saveProject_(p) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** เพิ่มคอลัมน์ท้ายแท็บถ้ายังมีไม่ถึง n คอลัมน์ (กัน error: range outside the dimensions) */
+function ensureCols_(sh, n) {
+  const max = sh.getMaxColumns();
+  if (n > max) sh.insertColumnsAfter(max, n - max);
 }
 
 /** ถ้าเซลล์มี dropdown ให้จับคู่ค่าแบบไม่สนตัวพิมพ์เล็ก/ใหญ่ (เช่น AppSheet → Appsheet); ไม่เข้าเงื่อนไข = null */
