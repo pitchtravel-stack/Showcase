@@ -47,7 +47,7 @@ button{font:inherit;cursor:pointer}
 .wrap{padding:24px 28px 60px;max-width:1400px;width:100%}
 
 /* KPI */
-.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:20px}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-bottom:20px}
 .kpi{background:var(--card);border-radius:var(--r);padding:16px 18px;box-shadow:var(--sh);position:relative;overflow:hidden;cursor:pointer;transition:.15s}
 .kpi:hover{transform:translateY(-2px)}
 .kpi .lb{color:var(--muted);font-size:12.5px}
@@ -278,7 +278,7 @@ tr:hover td{background:#fafbff;cursor:pointer}
 /* ===== PunProject ===== */
 const GOAL = 1000; // เป้าหมายจำนวนโปรเจกต์
 const PAGE = 60;   // จำนวนการ์ดที่แสดงต่อครั้ง
-const VERSION = 'v1.7.3';
+const VERSION = 'v1.7.4';
 // วาง URL ของ Apps Script Web App (ลงท้าย /exec) — ว่าง = โหมด Preview ใช้ข้อมูลตัวอย่าง
 const API_URL = 'https://script.google.com/macros/s/AKfycbzDacesdn6YlMxtci7fYD4w_XVgkcWfbAYwm_MTViUxbH75LS13RH1c6jeuOvfR8QgDng/exec';
 window.__ROWS__ = null;
@@ -288,6 +288,7 @@ const TYPES = {
   Sheet:   {icon:'📊', c:'#16a34a', bg:'#ecfdf3', th:'Google Sheet'},
   AppSheet:{icon:'📱', c:'#0891b2', bg:'#ecfeff', th:'AppSheet'},
   Folder:  {icon:'📁', c:'#d97706', bg:'#fffbeb', th:'โฟลเดอร์'},
+  Website: {icon:'🌍', c:'#7c3aed', bg:'#f5f3ff', th:'Website'},
 };
 // ลำดับมีผล: เช็คจากบนลงล่าง ตรงกฎแรกได้หมวดนั้น (ถ้า Sheet มีคอลัมน์ Category จะใช้ค่านั้นแทน)
 const BASE_CATS = [
@@ -315,7 +316,7 @@ function catOf(txt){
 const LINKS = {
   webapp:{icon:'⚡',th:'เปิด Web App',ord:1}, site:{icon:'🌐',th:'Google Sites',ord:2},
   appsheet:{icon:'📱',th:'AppSheet',ord:3}, sheet:{icon:'📊',th:'Google Sheet',ord:4},
-  folder:{icon:'📁',th:'โฟลเดอร์ Drive',ord:5}, link:{icon:'🔗',th:'ลิงก์อื่น',ord:6},
+  folder:{icon:'📁',th:'โฟลเดอร์ Drive',ord:5}, link:{icon:'🔗',th:'ลิงก์อื่น',ord:7}, web:{icon:'🌍',th:'เว็บไซต์',ord:2},
 };
 
 let ALL = [], P = [], ARC = [], ISSUES = []; // P = รายการที่ใช้งาน (ไม่รวมคลัง)
@@ -336,10 +337,13 @@ function kindOf(u){
   if(/appsheet\.com/.test(u))return 'appsheet';
   if(/drive\.google\.com\/drive/.test(u))return 'folder';
   if(/docs\.google\.com\/spreadsheets/.test(u))return 'sheet';
+  if(!/(google\.com|googleusercontent\.com|goo\.gl)\b/i.test(u))return 'web';   // เว็บนอก Google เช่น GitHub Pages
   return 'link';
 }
+const inferType = k=>k.includes('appsheet')?'AppSheet':(k.includes('webapp')||k.includes('site'))?'WebApp':
+  k.includes('web')?'Website':(k.includes('folder')&&!k.includes('sheet'))?'Folder':'Sheet';
 const normType = t=>{t=String(t||'').trim().toLowerCase();
-  return t==='webapp'||t==='web app'?'WebApp':t==='sheet'?'Sheet':t==='appsheet'?'AppSheet':t==='folder'?'Folder':''};
+  return t==='webapp'||t==='web app'?'WebApp':t==='sheet'?'Sheet':t==='appsheet'?'AppSheet':t==='folder'?'Folder':/^(website|web site|web|เว็บไซต์|เว็บ)$/.test(t)?'Website':''};
 
 /* ---------- parse rows from sheet ---------- */
 function parse(rows){
@@ -359,8 +363,7 @@ function parse(rows){
     links.sort((a,b)=>LINKS[a.kind].ord-LINKS[b.kind].ord);
     const given = normType(g(r,I.type));
     const k = links.map(l=>l.kind);
-    const inferred = k.includes('appsheet')?'AppSheet':(k.includes('webapp')||k.includes('site'))?'WebApp':
-                     (k.includes('folder')&&!k.includes('sheet'))?'Folder':'Sheet';
+    const inferred = inferType(k);
     const catTxt = g(r,I.cat);
     const cat = catOf(catTxt) || CATS.find(c=>c.re.test(name)) || CATMAP.other;
     const no = g(r,I.no) || String(ri+1);
@@ -468,6 +471,7 @@ function dash(){
     ${k('Google Sheet',cnt('Sheet'),'📊','#16a34a',"goType('Sheet')")}
     ${k('AppSheet',cnt('AppSheet'),'📱','#0891b2',"goType('AppSheet')")}
     ${k('โฟลเดอร์',cnt('Folder'),'📁','#d97706',"goType('Folder')")}
+    ${k('Website',cnt('Website'),'🌍','#7c3aed',"goType('Website')")}
   </div>
   <div class="grid2">
     <div class="panel"><h3>📈 จำนวนโปรเจกต์ตามหมวด<button class="more" onclick="go('cats')">ดูทั้งหมด →</button></h3>${bars}</div>
@@ -589,7 +593,7 @@ function formHints(){
   const ct=F('cat').value.trim(), known=ct&&CATS.find(x=>x.name.toLowerCase()===ct.toLowerCase());
   hint('cat', !ct?'ว่าง = ระบบจัดเป็น '+c.icon+' '+c.name : known?'':'✨ จะสร้างหมวดใหม่ "'+ct+'"');
   const k=[sheet,wa].filter(isUrl).map(kindOf);
-  const t=k.includes('appsheet')?'AppSheet':(k.includes('webapp')||k.includes('site'))?'WebApp':(k.includes('folder')&&!k.includes('sheet'))?'Folder':'Sheet';
+  const t=inferType(k);
   hint('type', F('type').value?'':'ระบบจะจัดเป็น '+TYPES[t].icon+' '+TYPES[t].th);
 }
 ['name','no','sheet','wa','cat','type'].forEach(k=>F(k).addEventListener('input',formHints));
