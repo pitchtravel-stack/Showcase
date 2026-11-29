@@ -278,7 +278,7 @@ tr:hover td{background:#fafbff;cursor:pointer}
 /* ===== PunProject ===== */
 const GOAL = 1000; // เป้าหมายจำนวนโปรเจกต์
 const PAGE = 60;   // จำนวนการ์ดที่แสดงต่อครั้ง
-const VERSION = 'v1.7.2';
+const VERSION = 'v1.7.3';
 // วาง URL ของ Apps Script Web App (ลงท้าย /exec) — ว่าง = โหมด Preview ใช้ข้อมูลตัวอย่าง
 const API_URL = 'https://script.google.com/macros/s/AKfycbzDacesdn6YlMxtci7fYD4w_XVgkcWfbAYwm_MTViUxbH75LS13RH1c6jeuOvfR8QgDng/exec';
 window.__ROWS__ = null;
@@ -443,7 +443,7 @@ function render(){
   const v=$('#view');
   if(S.page==='dash') v.innerHTML=dash();
   if(S.page==='all') v.innerHTML=allPage();
-  if(S.page==='cats') v.innerHTML=CATS.map(c=>{const a=P.filter(p=>p.cat===c.id);return a.length?`<section class="catSec"><div class="catHd"><div class="tile" style="background:${c.c}18">${c.icon}</div><h2>${esc(c.name)}</h2><span class="n">${a.length} รายการ</span><button class="btn" style="margin-left:auto" onclick="goCat('${c.id}')">ดูแบบกรอง →</button></div><div class="cards">${a.slice(0,8).map(card).join('')}</div>${a.length>8?`<div style="margin-top:10px"><button class="btn" onclick="goCat('${c.id}')">ดูอีก ${a.length-8} รายการ →</button></div>`:''}</section>`:''}).join('');
+  if(S.page==='cats') v.innerHTML=CATS.map(c=>{const a=P.filter(p=>p.cat===c.id);return a.length?`<section class="catSec"><div class="catHd"><div class="tile" style="background:${c.c}18">${c.icon}</div><h2>${esc(c.name)}</h2><span class="n">${a.length} รายการ</span><button class="btn" onclick="renameCat('${c.id}')" title="เปลี่ยนชื่อหมวดนี้ทั้งหมวด">✏️ เปลี่ยนชื่อ</button><button class="btn" style="margin-left:auto" onclick="goCat('${c.id}')">ดูแบบกรอง →</button></div><div class="cards">${a.slice(0,8).map(card).join('')}</div>${a.length>8?`<div style="margin-top:10px"><button class="btn" onclick="goCat('${c.id}')">ดูอีก ${a.length-8} รายการ →</button></div>`:''}</section>`:''}).join('');
   if(S.page==='fav'){const a=P.filter(p=>FAV.has(p.id));v.innerHTML=a.length?`<div class="cards">${a.map(card).join('')}</div>`:`<div class="empty"><div class="e">⭐</div>ยังไม่มีรายการโปรด<br><small>กด ★ มุมขวาบนของการ์ดเพื่อปักหมุด</small></div>`}
   if(S.page==='check') v.innerHTML=ISSUES.length?`<div class="panel">${ISSUES.map(issueRow).join('')}<p style="color:var(--muted);font-size:12.5px;margin:12px 0 0">แก้ที่ Google Sheet ต้นทาง แล้วกดรีเฟรชหน้านี้ ข้อมูลจะอัปเดตเอง</p></div>`:`<div class="empty"><div class="e">✅</div>ข้อมูลเรียบร้อยดี</div>`;
   if(S.page==='arch') v.innerHTML=ARC.length?`<div class="count">กด ↩ ในรายละเอียดเพื่อนำกลับไปหน้ารวม</div>`+listBlock([...ARC].sort((a,b)=>parseFloat(a.no)-parseFloat(b.no)||a.no.localeCompare(b.no))):`<div class="empty"><div class="e">🗄</div>ยังไม่มีโปรเจกต์ในคลัง<br><small>เปิดรายละเอียดโปรเจกต์ แล้วกด "เก็บเข้าคลัง" สำหรับงานที่เลิกใช้หรือเป็นเวอร์ชันเก่า</small></div>`;
@@ -492,7 +492,7 @@ function allPage(){
     <select class="sel" onchange="S.sort=this.value;render()"><option value="no" ${S.sort==='no'?'selected':''}>เรียงตามเลขที่</option><option value="name" ${S.sort==='name'?'selected':''}>เรียงตามชื่อ</option><option value="cat" ${S.sort==='cat'?'selected':''}>เรียงตามหมวด</option></select>
     <div class="vt"><button class="${S.view==='grid'?'on':''}" onclick="setView('grid')">▦ การ์ด</button><button class="${S.view==='table'?'on':''}" onclick="setView('table')">☰ ตาราง</button></div>
   </div>
-  <div class="count">แสดง ${a.length} จาก ${P.length} รายการ${S.q?` · คำค้น "<b>${esc(S.q)}</b>" <a href="javascript:void(0)" target="_self" onclick="S.q='';render()" style="color:var(--accent)">ล้าง</a>`:''}</div>
+  <div class="count">${S.cat!=='all'?`<button class="btn" style="float:right;margin-top:-4px" onclick="renameCat('${S.cat}')">✏️ เปลี่ยนชื่อหมวดนี้</button>`:''}แสดง ${a.length} จาก ${P.length} รายการ${S.q?` · คำค้น "<b>${esc(S.q)}</b>" <a href="javascript:void(0)" target="_self" onclick="S.q='';render()" style="color:var(--accent)">ล้าง</a>`:''}</div>
   ${listBlock(a,true)}`;
 }
 
@@ -612,6 +612,21 @@ function saveForm(){
       const box=$('#fErr'); box.innerHTML='⚠️ บันทึกไม่สำเร็จ: '+esc(e.message); box.style.display='block';
     });
   }else{ done(saveLocal(window.__ROWS__.map(r=>[...r]),p)); }
+}
+function renameCat(id){
+  const c=CATMAP[id]; if(!c) return;
+  const all=ALL.filter(p=>p.cat===id), items=all.map(p=>({row:p.row,name:p.raw.name}));
+  const arc=all.filter(p=>p.arch).length;
+  let nn=prompt(`เปลี่ยนชื่อหมวด "${c.name}"\nมีผลกับ ${all.length} โปรเจกต์${arc?` (รวมในคลัง ${arc})`:''}\n\nใส่ชื่อใหม่ (ถ้าตรงกับหมวดที่มีอยู่ = รวมเข้าหมวดนั้น):`,c.name);
+  if(nn===null) return; nn=nn.replace(/\s+/g,' ').trim();
+  if(!nn) return toast('ชื่อหมวดว่างไม่ได้');
+  if(nn===c.name) return;
+  const done=(rows,n,missed)=>{ boot(rows,SRC); const nc=CATS.find(x=>x.name.toLowerCase()===nn.toLowerCase());
+    if(nc){ if(S.page==='all') S.cat=nc.id; render(); }
+    toast(`เปลี่ยนชื่อหมวดแล้ว (${n} รายการ)`+(missed&&missed.length?` · หาไม่พบ ${missed.length}`:'')); };
+  toast('กำลังเปลี่ยนชื่อหมวด…');
+  if(LIVE) api('apiRenameCat',items,nn).then(r=>done(r.rows,r.n,r.missed)).catch(e=>{ if(!e.auth) toast('⚠️ '+e.message); });
+  else{ let rows=window.__ROWS__.map(r=>[...r]); items.forEach(it=>rows=saveLocal(rows,{row:it.row,name:it.name,cat:nn})); done(rows,items.length); }
 }
 function togArch(id){
   const p=ALL.find(x=>x.id===id); if(!p) return;
