@@ -1,5 +1,6 @@
 /**
  * PunProject · ทะเบียนโปรเจกต์ รพ.ร้องกวาง
+ * v1.7.4 — รองรับประเภท Website (ถ้าคอลัมน์ Type มี dropdown จะเพิ่มตัวเลือกให้เอง)
  * v1.7.3 — เปลี่ยนชื่อหมวดทั้งหมวดในครั้งเดียว (apiRenameCat)
  * v1.7.1 — แก้ error ตอนเก็บเข้าคลังครั้งแรก (แท็บไม่มีคอลัมน์ว่างให้สร้าง Archive)
  * v1.7.0 — จำเครื่องที่ยืนยัน OTP แล้ว 30 วัน · ปลดล็อกด้วย PIN ได้ครั้งละ 4 ชั่วโมง · เพิ่ม "เก็บเข้าคลัง"
@@ -12,7 +13,7 @@
  */
 const SHEET_ID   = '';        // ว่าง = ใช้ Spreadsheet ที่ผูกกับ script นี้
 const SHEET_NAME = 'Sheet1';  // ชื่อแท็บที่เก็บรายการ (ถ้าไม่พบจะใช้แท็บแรก)
-const VERSION    = 'v1.7.3';
+const VERSION    = 'v1.7.4';
 const APP_NAME   = 'PunProject';
 
 // อีเมลที่เข้าระบบได้ (ข้อมูลมีรหัสผ่าน จึงให้เฉพาะอีเมลในรายการนี้)
@@ -316,6 +317,12 @@ function saveProject_(p) {
       const cell = sh.getRange(row, col + 1);
       if (k === 'no') cell.setNumberFormat('@'); // กัน 13.10 กลายเป็น 13.1
       let v = fitList_(cell, String(p[k] || ''));
+      if (v === null && k === 'type') {        // ประเภทใหม่ (เช่น Website) ที่ยังไม่มีใน dropdown: เพิ่มเข้า dropdown ให้
+        const dv = cell.getDataValidation(), cv = dv.getCriteriaValues();
+        const rule = dv.copy().requireValueInList((cv[0] || []).concat([String(p[k])]), cv[1] !== false).build();
+        sh.getRange(2, col + 1, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+        v = String(p[k]);
+      }
       if (v === null && (k === 'cat' || k === 'arch')) {        // คอลัมน์ Category เป็นของระบบ: ล้าง dropdown ที่ติดมา
         sh.getRange(2, col + 1, sh.getMaxRows() - 1, 1).clearDataValidations();
         v = String(p[k] || '');
