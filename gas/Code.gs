@@ -1,5 +1,6 @@
 /**
  * PunProject · ทะเบียนโปรเจกต์ รพ.ร้องกวาง
+ * v1.7.6 — ย้ายรายชื่ออีเมลที่เข้าระบบได้ไปเก็บใน Script Properties (ALLOWED_EMAILS) ไม่เก็บในโค้ดบน GitHub
  * v1.7.4 — รองรับประเภท Website (ถ้าคอลัมน์ Type มี dropdown จะเพิ่มตัวเลือกให้เอง)
  * v1.7.3 — เปลี่ยนชื่อหมวดทั้งหมวดในครั้งเดียว (apiRenameCat)
  * v1.7.1 — แก้ error ตอนเก็บเข้าคลังครั้งแรก (แท็บไม่มีคอลัมน์ว่างให้สร้าง Archive)
@@ -13,11 +14,16 @@
  */
 const SHEET_ID   = '';        // ว่าง = ใช้ Spreadsheet ที่ผูกกับ script นี้
 const SHEET_NAME = 'Sheet1';  // ชื่อแท็บที่เก็บรายการ (ถ้าไม่พบจะใช้แท็บแรก)
-const VERSION    = 'v1.7.4';
+const VERSION    = 'v1.7.6';
 const APP_NAME   = 'PunProject';
 
 // อีเมลที่เข้าระบบได้ (ข้อมูลมีรหัสผ่าน จึงให้เฉพาะอีเมลในรายการนี้)
-const ALLOWED_EMAILS = ['admin@example.com'];
+// เก็บใน Project Settings > Script properties ชื่อ ALLOWED_EMAILS
+// ใส่ได้หลายอีเมล คั่นด้วยจุลภาค · ถ้าไม่ได้ตั้งไว้ จะไม่มีใครเข้าระบบได้
+function allowedEmails_() {
+  const v = PropertiesService.getScriptProperties().getProperty('ALLOWED_EMAILS') || '';
+  return v.split(/[,;\s]+/).map(norm_).filter(String);
+}
 const OTP_TTL_MIN   = 10;        // รหัส OTP ใช้ได้กี่นาที
 const SESSION_HOURS = 4;         // ใส่ PIN แล้วใช้งานได้กี่ชั่วโมง (สูงสุด 6 ตามข้อจำกัดของ CacheService)
 const DEVICE_DAYS   = 30;        // จำเครื่องที่ยืนยัน OTP แล้วกี่วัน (ครบแล้วต้องขอ OTP ใหม่)
@@ -236,7 +242,7 @@ function auth_(token) {
   if (!allowed_(s.e) || !PropertiesService.getScriptProperties().getProperty('dev_' + s.d)) throw new Error('AUTH');
   return s.e;
 }
-function allowed_(email) { return ALLOWED_EMAILS.map(norm_).indexOf(norm_(email)) >= 0; }
+function allowed_(email) { return allowedEmails_().indexOf(norm_(email)) >= 0; }
 function hash_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s), Utilities.Charset.UTF_8)); }
 function norm_(e) { return String(e || '').trim().toLowerCase(); }
 function log_(email, action, detail) {
